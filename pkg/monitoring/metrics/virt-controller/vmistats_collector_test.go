@@ -281,6 +281,28 @@ var _ = Describe("VMI Stats Collector", func() {
 			Expect(cr.Labels[18]).To(Equal("virt-launcher-originalpod"))
 		})
 
+		It("should only take the running pod of the same VMI on its node as vmi_pod", func() {
+			vmi := &k6tv1.VirtualMachineInstance{
+				ObjectMeta: metav1.ObjectMeta{Name: "pod-lookup-vmi", Namespace: "pod-lookup-ns", UID: "pod-lookup-vmi-uid"},
+				Status:     k6tv1.VirtualMachineInstanceStatus{NodeName: "node-a"},
+			}
+			addPod := func(name, namespace, createdBy, nodeName string, phase k8sv1.PodPhase) {
+				Expect(indexers.KVPod.Add(&k8sv1.Pod{
+					ObjectMeta: newPodMetaForInformer(name, namespace, createdBy),
+					Spec:       k8sv1.PodSpec{NodeName: nodeName},
+					Status:     k8sv1.PodStatus{Phase: phase},
+				})).To(Succeed())
+			}
+
+			addPod("virt-launcher-other-vmi", "pod-lookup-ns", "other-vmi-uid", "node-a", k8sv1.PodRunning)
+			addPod("virt-launcher-pending", "pod-lookup-ns", "pod-lookup-vmi-uid", "node-a", k8sv1.PodPending)
+			addPod("virt-launcher-other-node", "pod-lookup-ns", "pod-lookup-vmi-uid", "node-b", k8sv1.PodRunning)
+			Expect(getVMIPod(vmi)).To(Equal(none))
+
+			addPod("virt-launcher-running", "pod-lookup-ns", "pod-lookup-vmi-uid", "node-a", k8sv1.PodRunning)
+			Expect(getVMIPod(vmi)).To(Equal("virt-launcher-running"))
+		})
+
 		DescribeTable("should show instance type value correctly", func(instanceTypeAnnotationKey, instanceType, expected string) {
 			annotations := map[string]string{}
 			if instanceType != "" {
@@ -879,7 +901,7 @@ func setupTestCollector() {
 	indexers = &Indexers{}
 
 	// Pod informer
-	kvPodInformer, _ := testutils.NewFakeInformerFor(&k8sv1.Pod{})
+	kvPodInformer, _ := testutils.NewFakeInformerWithIndexersFor(&k8sv1.Pod{}, virtcontroller.GetKubeVirtPodInformerIndexers())
 	indexers.KVPod = kvPodInformer.GetIndexer()
 
 	_ = indexers.KVPod.Add(&k8sv1.Pod{

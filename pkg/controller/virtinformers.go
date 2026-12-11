@@ -93,6 +93,7 @@ const (
 	ByVMINameIndex      = "byVMIName"
 	ByMigrationUIDIndex = "byMigrationUID"
 	UnfinishedIndex     = "unfinished"
+	ByVMIUIDIndex       = "byVMIUID"
 )
 
 var unexpectedObjectError = errors.New("unexpected object")
@@ -606,8 +607,24 @@ func (f *kubeInformerFactory) KubeVirtPod() cache.SharedIndexInformer {
 		}
 
 		lw := NewListWatchFromClient(f.k8sClient.CoreV1().RESTClient(), "pods", k8sv1.NamespaceAll, fields.Everything(), labelSelector)
-		return cache.NewSharedIndexInformer(lw, &k8sv1.Pod{}, f.defaultResync, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+		return cache.NewSharedIndexInformer(lw, &k8sv1.Pod{}, f.defaultResync, GetKubeVirtPodInformerIndexers())
 	})
+}
+
+func GetKubeVirtPodInformerIndexers() cache.Indexers {
+	return cache.Indexers{
+		cache.NamespaceIndex: cache.MetaNamespaceIndexFunc,
+		ByVMIUIDIndex: func(obj interface{}) ([]string, error) {
+			pod, ok := obj.(*k8sv1.Pod)
+			if !ok {
+				return nil, nil
+			}
+			if uid, ok := pod.Labels[kubev1.CreatedByLabel]; ok {
+				return []string{uid}, nil
+			}
+			return nil, nil
+		},
+	}
 }
 
 func (f *kubeInformerFactory) KubeVirtNode() cache.SharedIndexInformer {
